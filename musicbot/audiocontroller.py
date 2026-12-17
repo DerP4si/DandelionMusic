@@ -116,6 +116,8 @@ class AudioController:
         self.panel_message = None
         self.panel_data = None
         self.panel_lock = asyncio.Lock()
+        # whether the panel shows the long version of the queue
+        self.panel_expanded = False
 
         # according to Python documentation, we need
         # to keep strong references to all tasks
@@ -197,6 +199,7 @@ class AudioController:
             "no_current_song": self.current_song is None,
             "volume": self.volume,
             "shuffled": self.playlist.shuffled,
+            "panel_expanded": self.panel_expanded,
         }
 
         if view_data == self.last_view_data:
@@ -290,6 +293,11 @@ class AudioController:
                 row=2,
                 disabled=view_data["is_empty"],
                 emoji="📜",
+                style=(
+                    discord.ButtonStyle.green
+                    if view_data["panel_expanded"]
+                    else discord.ButtonStyle.gray
+                ),
             ),
             *(
                 [
@@ -310,19 +318,30 @@ class AudioController:
         return self.last_view
 
     async def current_song_callback(self, ctx):
-        await self.show_panel(ctx)
+        await self.show_panel(ctx, expanded=False)
 
     async def queue_callback(self, ctx):
-        await self.show_panel(ctx)
+        # toggles between the short and the long queue
+        expanded = not self.panel_expanded or not self._panel_in(ctx)
+        await self.show_panel(ctx, expanded=expanded)
+
+    def _panel_in(self, ctx) -> bool:
+        msg = self.panel_message
+        return msg is not None and msg.channel.id == ctx.channel.id
 
     def make_panel(self) -> tuple[tuple, discord.Embed]:
         """Builds the embed with the current song and the queue.
         Also returns the data it depends on to detect changes"""
         song = self.current_song
         upcoming = list(islice(self.playlist.playque, 1, None))
-        shown = upcoming[: config.PANEL_QUEUE_LENGTH]
+        shown = upcoming[
+            : config.PANEL_QUEUE_LENGTH_EXPANDED
+            if self.panel_expanded
+            else config.PANEL_QUEUE_LENGTH
+        ]
 
         data = (
+            self.panel_expanded,
             song and (song.title, song.webpage_url, song.duration),
             len(upcoming),
             tuple((s.title, s.webpage_url) for s in shown),
@@ -361,29 +380,29 @@ class AudioController:
             embed.set_thumbnail(url=song.thumbnail)
         return data, embed
 
-    async def show_panel(self, ctx):
+    async def show_panel(self, ctx, expanded: bool):
         """Shows the panel, editing the existing one if possible"""
         async with self.panel_lock:
-            msg = self.panel_message
-            if (
-                msg is not None
-                and msg.channel.id == ctx.channel.id
-                and await self._edit_panel(force=True)
-            ):
+            self.panel_expanded = expanded
+            if self._panel_in(ctx) and await self._edit_panel(force=True):
                 return
             data, embed = self.make_panel()
             self.panel_message = await ctx.send(embed=embed)
             self.panel_data = data
 
-    async def repost_panel(self, ctx):
-        """Replaces an existing panel with a new one at the bottom"""
+    async def repost_panel(self, ctx, create: bool = False):
+        """Replaces the panel with a new one at the bottom.
+        If there is no panel, only creates it when asked to"""
         async with self.panel_lock:
             old = self.panel_message
-            if old is None:
+            if old is None and not create:
                 return
+            self.panel_expanded = False
             data, embed = self.make_panel()
             self.panel_message = await ctx.send(embed=embed)
             self.panel_data = data
+            if old is None:
+                return
             try:
                 await old.delete()
             except discord.HTTPException:
@@ -635,6 +654,8 @@ class AudioController:
         if (
             self.bot.settings[self.guild].announce_songs
             and self.command_channel
+            # the panel shows the current song
+            and not config.PLAYER_PANEL
         ):
             await self.command_channel.send(
                 embed=song.format_output(config.SONGINFO_NOW_PLAYING)
@@ -698,11 +719,15 @@ class AudioController:
             await ctx.send(config.SONGINFO_UNSUPPORTED)
             return
 
-        if song is PLAYLIST:
-            await ctx.send(config.SONGINFO_PLAYLIST_QUEUED)
-        elif song is EMPTY_PLAYLIST:
+        if song is EMPTY_PLAYLIST:
             await ctx.send(config.SONGINFO_PLAYLIST_EMPTY)
             return
+        elif config.PLAYER_PANEL:
+            # the panel replaces the confirmation messages
+            await self.repost_panel(ctx, create=True)
+            return
+        elif song is PLAYLIST:
+            await ctx.send(config.SONGINFO_PLAYLIST_QUEUED)
         else:
             if len(self.playlist) != 1:
                 await ctx.send(

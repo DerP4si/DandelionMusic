@@ -84,8 +84,13 @@ class Config:
 
     # show a button that disconnects the bot
     ENABLE_EJECT_BUTTON = True
-    # how many upcoming songs the player panel lists
-    PANEL_QUEUE_LENGTH = 10
+    # show a message with the current song and the queue when songs
+    # are added, instead of separate messages, and keep it up to date
+    PLAYER_PANEL = True
+    # how many upcoming songs the panel lists,
+    # normally and after pressing the queue button
+    PANEL_QUEUE_LENGTH = 5
+    PANEL_QUEUE_LENGTH_EXPANDED = 20
 
     ENABLE_PLAYLISTS = True
 

@@ -564,8 +564,11 @@ class Music(commands.Cog):
                 )
         else:
             ctx.audiocontroller.preload_queue()
-        await ctx.send(config.SONGINFO_PLAYLIST_QUEUED)
-        await ctx.audiocontroller.repost_panel(ctx)
+        if config.PLAYER_PANEL:
+            await ctx.audiocontroller.repost_panel(ctx, create=True)
+        else:
+            await ctx.send(config.SONGINFO_PLAYLIST_QUEUED)
+            await ctx.audiocontroller.repost_panel(ctx)
 
     _playlist_load.autocomplete("name")(_playlist_autocomplete)
 
