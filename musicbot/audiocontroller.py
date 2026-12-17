@@ -375,6 +375,20 @@ class AudioController:
             self.panel_message = await ctx.send(embed=embed)
             self.panel_data = data
 
+    async def repost_panel(self, ctx):
+        """Replaces an existing panel with a new one at the bottom"""
+        async with self.panel_lock:
+            old = self.panel_message
+            if old is None:
+                return
+            data, embed = self.make_panel()
+            self.panel_message = await ctx.send(embed=embed)
+            self.panel_data = data
+            try:
+                await old.delete()
+            except discord.HTTPException:
+                pass
+
     async def update_panel(self):
         """Refreshes the panel if the current song or the queue changed"""
         if self.panel_message is None or self.panel_lock.locked():
@@ -688,6 +702,7 @@ class AudioController:
             await ctx.send(config.SONGINFO_PLAYLIST_QUEUED)
         elif song is EMPTY_PLAYLIST:
             await ctx.send(config.SONGINFO_PLAYLIST_EMPTY)
+            return
         else:
             if len(self.playlist) != 1:
                 await ctx.send(
@@ -698,6 +713,8 @@ class AudioController:
                 await ctx.send(
                     embed=song.format_output(config.SONGINFO_NOW_PLAYING)
                 )
+
+        await self.repost_panel(ctx)
 
     def add_task(self, coro: Coroutine | asyncio.Future) -> asyncio.Future:
         if asyncio.isfuture(coro):
