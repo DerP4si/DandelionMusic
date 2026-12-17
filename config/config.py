@@ -84,6 +84,8 @@ class Config:
 
     # show a button that disconnects the bot
     ENABLE_EJECT_BUTTON = True
+    # how many upcoming songs the player panel lists
+    PANEL_QUEUE_LENGTH = 10
 
     ENABLE_PLAYLISTS = True
 

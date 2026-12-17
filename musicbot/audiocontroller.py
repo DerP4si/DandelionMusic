@@ -6,7 +6,7 @@ import sys
 from collections import defaultdict, deque
 from collections.abc import Coroutine
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from functools import wraps
 from inspect import isawaitable
@@ -110,6 +110,12 @@ class AudioController:
         self.last_message = None
         self.last_view = None
         self.last_view_data = None
+
+        # message showing the current song and the queue,
+        # edited in place whenever they change
+        self.panel_message = None
+        self.panel_data = None
+        self.panel_lock = asyncio.Lock()
 
         # according to Python documentation, we need
         # to keep strong references to all tasks
@@ -304,16 +310,104 @@ class AudioController:
         return self.last_view
 
     async def current_song_callback(self, ctx):
-        await ctx.send(
-            embed=self.current_song.format_output(
-                config.SONGINFO_SONGINFO, self.get_current_song_time()
-            ),
-        )
+        await self.show_panel(ctx)
 
     async def queue_callback(self, ctx):
-        await ctx.send(
-            embed=self.playlist.queue_embed(),
+        await self.show_panel(ctx)
+
+    def make_panel(self) -> tuple[tuple, discord.Embed]:
+        """Builds the embed with the current song and the queue.
+        Also returns the data it depends on to detect changes"""
+        song = self.current_song
+        upcoming = list(islice(self.playlist.playque, 1, None))
+        shown = upcoming[: config.PANEL_QUEUE_LENGTH]
+
+        data = (
+            song and (song.title, song.webpage_url, song.duration),
+            len(upcoming),
+            tuple((s.title, s.webpage_url) for s in shown),
         )
+
+        if song is None:
+            return data, discord.Embed(
+                title=config.QUEUE_EMPTY, color=config.EMBED_COLOR
+            )
+
+        lines = [f"**{utils.song_link(song)}**"]
+        if song.uploader:
+            lines.append(song.uploader)
+        if song.duration is not None:
+            lines.append(str(timedelta(seconds=song.duration)))
+
+        if upcoming:
+            lines.append("")
+            title = config.QUEUE_TITLE.format(tracks_number=len(upcoming))
+            lines.append(f"**{title}**")
+            lines.extend(
+                f"{i}. {utils.song_link(s)}"
+                for i, s in enumerate(shown, start=1)
+            )
+            if len(upcoming) > len(shown):
+                lines.append(
+                    config.PANEL_MORE.format(count=len(upcoming) - len(shown))
+                )
+
+        embed = discord.Embed(
+            title=config.SONGINFO_NOW_PLAYING,
+            description="\n".join(lines)[:4096],
+            color=config.EMBED_COLOR,
+        )
+        if song.thumbnail is not None:
+            embed.set_thumbnail(url=song.thumbnail)
+        return data, embed
+
+    async def show_panel(self, ctx):
+        """Shows the panel, editing the existing one if possible"""
+        async with self.panel_lock:
+            msg = self.panel_message
+            if (
+                msg is not None
+                and msg.channel.id == ctx.channel.id
+                and await self._edit_panel(force=True)
+            ):
+                return
+            data, embed = self.make_panel()
+            self.panel_message = await ctx.send(embed=embed)
+            self.panel_data = data
+
+    async def update_panel(self):
+        """Refreshes the panel if the current song or the queue changed"""
+        if self.panel_message is None or self.panel_lock.locked():
+            return
+        async with self.panel_lock:
+            await self._edit_panel()
+
+    async def _edit_panel(self, force=False) -> bool:
+        msg = self.panel_message
+        if msg is None:
+            return False
+        data, embed = self.make_panel()
+        if not force and data == self.panel_data:
+            return True
+        try:
+            try:
+                await msg.edit(embed=embed)
+            except discord.HTTPException as e:
+                if e.code != 50027:  # Invalid Webhook Token
+                    raise
+                # interaction token expired, edit as a normal message
+                msg = await msg.channel.fetch_message(msg.id)
+                self.panel_message = msg
+                await msg.edit(embed=embed)
+        except discord.NotFound:
+            self.panel_message = self.panel_data = None
+            return False
+        except discord.HTTPException:
+            print("Failed to update panel:", file=sys.stderr)
+            print_exc(file=sys.stderr)
+            return False
+        self.panel_data = data
+        return True
 
     async def update_view(self, view=_not_provided):
         msg = self.last_message
@@ -748,6 +842,10 @@ class AudioController:
         self.timer.cancel()
         self._waiting = False
         await self.update_view(None)
+        # show the empty queue one last time and forget the panel
+        async with self.panel_lock:
+            await self._edit_panel()
+            self.panel_message = self.panel_data = None
         if (client := self.guild.voice_client) is None:
             self.mixer = None
             return False

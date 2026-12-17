@@ -286,6 +286,7 @@ class CommandTree(BaseCommandTree):
 
 
 async def _update_view(audiocontroller: AudioController):
+    await audiocontroller.update_panel()
     if audiocontroller.message_lock.locked():
         # skip this iteration
         return

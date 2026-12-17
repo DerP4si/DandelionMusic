@@ -170,15 +170,18 @@ def songs_embed(title: str, songs: Iterable[Song]) -> Embed:
     for counter, song in enumerate(songs, start=1):
         embed.add_field(
             name=f"{counter}.",
-            value="[{}]({})".format(
-                song.title
-                or url_regex.fullmatch(song.webpage_url).group("bare"),
-                song.webpage_url,
-            ),
+            value=song_link(song),
             inline=False,
         )
 
     return embed
+
+
+def song_link(song: Song) -> str:
+    return "[{}]({})".format(
+        song.title or url_regex.fullmatch(song.webpage_url).group("bare"),
+        song.webpage_url,
+    )
 
 
 class ConstantPaginatorButton(PaginatorButton):
